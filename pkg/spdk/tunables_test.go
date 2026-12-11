@@ -230,6 +230,43 @@ func TestLvstoreMdPagesPerClusterRatio(t *testing.T) {
 	}
 }
 
+func TestLvstoreClusterSize(t *testing.T) {
+	const key = envLvstoreClusterSize
+	const mib = 1024 * 1024
+	cases := []struct {
+		name string
+		set  bool
+		val  string
+		want uint64
+	}{
+		{"unset returns 32 MiB", false, "", 32 * mib},
+		{"empty returns 32 MiB", true, "", 32 * mib},
+		{"4 MiB", true, "4194304", 4 * mib},
+		{"32 MiB", true, "33554432", 32 * mib},
+		{"1 MiB minimum", true, "1048576", 1 * mib},
+		{"1 GiB maximum", true, "1073741824", 1024 * mib},
+		{"whitespace trimmed", true, " 4194304 ", 4 * mib},
+		{"not a power of 2 falls back", true, "5000000", 32 * mib},
+		{"below minimum falls back", true, "524288", 32 * mib},
+		{"above maximum falls back", true, "2147483648", 32 * mib},
+		{"zero falls back", true, "0", 32 * mib},
+		{"negative falls back", true, "-4194304", 32 * mib},
+		{"unparseable falls back", true, "4MiB", 32 * mib},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.set {
+				t.Setenv(key, tc.val)
+			} else {
+				os.Unsetenv(key)
+			}
+			if got := lvstoreClusterSize(); got != tc.want {
+				t.Errorf("lvstoreClusterSize() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRdmaPriorityClass(t *testing.T) {
 	const key = envRdmaPriorityClass
 	cases := []struct {

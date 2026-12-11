@@ -31,13 +31,9 @@ import (
 )
 
 const (
-	// defaultClusterSize must match the blobstore cluster size of every
-	// lvstore in the fleet: besides lvstore creation, all ActualSize and
-	// rebuild-progress math multiplies SPDK cluster counts by this constant.
-	// Production lvstores are created with 32 MiB clusters (fewer md pages
-	// and cluster allocations per GiB on large volumes).
-	defaultClusterSize = 32 * 1024 * 1024 // 32MiB
-	defaultBlockSize   = 4096             // 4KB
+	// The lvstore cluster size is defaultClusterSize in types.go, resolved
+	// from LONGHORN_V2_LVSTORE_CLUSTER_SIZE at process start.
+	defaultBlockSize = 4096 // 4KB
 	// SPDK default: 1 metadata page per cluster.
 	defaultLvstoreMdPagesPerClusterRatio = 100
 
@@ -432,6 +428,14 @@ func addBlockDevice(spdkClient *spdkclient.Client, diskName, diskUUID, originalD
 		}
 
 		log.Infof("Found an existing lvstore %v", lvstore.Name)
+		// All ActualSize and rebuild math multiplies cluster counts by
+		// defaultClusterSize. A lvstore with a different cluster size would
+		// make that math wrong (a rebuild could copy only part of a volume),
+		// so refuse the disk instead of serving it.
+		if lvstore.ClusterSize != defaultClusterSize {
+			return "", fmt.Errorf("lvstore %v has cluster size %d, but this instance manager uses %d (%v): refusing the disk",
+				lvstore.Name, lvstore.ClusterSize, defaultClusterSize, envLvstoreClusterSize)
+		}
 		if lvstore.Name == lvstoreName {
 			return lvstore.UUID, nil
 		}
@@ -452,7 +456,7 @@ func addBlockDevice(spdkClient *spdkclient.Client, diskName, diskUUID, originalD
 		ratio := resolveLvstoreMdPagesPerClusterRatio(numMdPagesPerClusterRatio)
 		log.Infof("Creating a new lvstore %v (cluster_sz=%d, num_md_pages_per_cluster_ratio=%d)",
 			lvstoreName, defaultClusterSize, ratio)
-		return spdkClient.BdevLvolCreateLvstore(bdev.Name, lvstoreName, defaultClusterSize, ratio)
+		return spdkClient.BdevLvolCreateLvstore(bdev.Name, lvstoreName, uint32(defaultClusterSize), ratio)
 	}
 
 	// The lvstore should be created before, but it cannot be found now.

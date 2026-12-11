@@ -15,6 +15,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
+	"github.com/sirupsen/logrus"
 
 	"github.com/longhorn/types/pkg/generated/spdkrpc"
 
@@ -162,6 +163,39 @@ func shallowCopyPipelineDepth() uint32 {
 var defaultShallowCopyPipelineDepth = shallowCopyPipelineDepth()
 
 const envLvstoreMdPagesPerClusterRatio = "LONGHORN_V2_LVSTORE_MD_PAGES_PER_CLUSTER_RATIO"
+
+const (
+	envLvstoreClusterSize = "LONGHORN_V2_LVSTORE_CLUSTER_SIZE"
+	// Default: 32 MiB clusters (fewer md pages and cluster allocations per
+	// GiB on large volumes).
+	fallbackLvstoreClusterSize uint64 = 32 * 1024 * 1024
+	minLvstoreClusterSize      uint64 = 1024 * 1024
+	maxLvstoreClusterSize      uint64 = 1024 * 1024 * 1024
+)
+
+// lvstoreClusterSize reads LONGHORN_V2_LVSTORE_CLUSTER_SIZE (bytes), the
+// blobstore cluster size for new lvstores. It must be a power of 2 between
+// 1 MiB and 1 GiB. Unset, empty or invalid values fall back to 32 MiB.
+func lvstoreClusterSize() uint64 {
+	raw, ok := os.LookupEnv(envLvstoreClusterSize)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return fallbackLvstoreClusterSize
+	}
+	v, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
+	if err != nil || v < minLvstoreClusterSize || v > maxLvstoreClusterSize || v&(v-1) != 0 {
+		logrus.Warnf("Ignoring invalid %v=%q (want a power of 2 from %d to %d bytes), using %d",
+			envLvstoreClusterSize, raw, minLvstoreClusterSize, maxLvstoreClusterSize, fallbackLvstoreClusterSize)
+		return fallbackLvstoreClusterSize
+	}
+	return v
+}
+
+// defaultClusterSize is the cluster size of every lvstore that this instance
+// manager creates or serves. It is resolved once at process start. Besides
+// lvstore creation, all ActualSize and rebuild-progress math multiplies SPDK
+// cluster counts by it, so addBlockDevice refuses a lvstore with a different
+// cluster size.
+var defaultClusterSize = lvstoreClusterSize()
 
 const envRdmaPriorityClass = "LONGHORN_V2_RDMA_PRIORITY_CLASS"
 
